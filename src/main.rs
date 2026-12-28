@@ -1,16 +1,58 @@
 use std::{
-    env::{Args, args},
+    env::args,
     fs::{self, File, OpenOptions},
     io::{self, prelude::*},
 };
 
-fn main() -> io::Result<()> {
-    let mut args = args();
-    let _ = args.next();
+enum Command {
+    Add(String),
+    List,
+    Remove(usize),
+    Update(usize),
+    Help,
+}
 
-    let Some(command) = args.next() else {
-        print_help();
-        return Ok(());
+fn parse_command(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let Some(name) = args.next() else {
+        return Ok(Command::Help);
+    };
+
+    match name.as_str() {
+        "add" => {
+            let task = args.collect::<Vec<_>>().join(" ");
+
+            if task.trim().is_empty() {
+                Err("Enter a task to add: add <Task>".to_string())
+            } else {
+                Ok(Command::Add(task))
+            }
+        }
+
+        "list" => Ok(Command::List),
+
+        "remove" => Ok(Command::Remove(parse_arg_number(args.next())?)),
+
+        "update" => Ok(Command::Update(parse_arg_number(args.next())?)),
+
+        "" | "help" => Ok(Command::Help),
+
+        _ => Err("Unknown Command".to_string()),
+    }
+}
+
+fn parse_arg_number(args: Option<String>) -> Result<usize, String> {
+    args.ok_or("Specify the task number")?
+        .parse()
+        .map_err(|_| "Enter a valid Number".to_string())
+}
+
+fn main() -> io::Result<()> {
+    let command = match parse_command(args().skip(1)) {
+        Ok(command) => command,
+        Err(e) => {
+            println!("{}", e);
+            return Ok(());
+        }
     };
 
     let file_path = "data.cmd_todo";
@@ -20,22 +62,15 @@ fn main() -> io::Result<()> {
         .create(true)
         .open(file_path)?;
 
-    match command.as_str() {
-        // add cmd
-        "add" => {
-            let data = args.collect::<Vec<String>>().join(" ");
-
-            if data.trim().is_empty() {
-                println!("Enter a task to add: add <Task>");
-                return Ok(());
-            }
-
-            writeln!(&mut file, "[ ] {}", data)?;
+    match command {
+        // cmd add
+        Command::Add(task) => {
+            writeln!(&mut file, "[ ] {}", task)?;
             println!("New task is added!");
         }
 
-        // list cmd
-        "list" => {
+        // cmd list
+        Command::List => {
             let data = read_file(&mut file)?;
             println!("Tasks: ");
 
@@ -48,52 +83,48 @@ fn main() -> io::Result<()> {
             }
         }
 
-        // remove cmd
-        "remove" => {
-            let Some(number) = get_args_number(&mut args) else {
-                return Ok(());
-            };
-
+        // cmd remove
+        Command::Remove(task_number) => {
             let data = read_file(&mut file)?;
-            let data_lines = data.lines();
 
-            if number == 0 || number > data_lines.clone().count() {
+            if task_number == 0 || task_number > data.lines().count() {
                 println!("No Such Task Exists!");
                 return Ok(());
             }
 
-            let new_data: String = data_lines
+            let new_data: String = data
+                .lines()
                 .enumerate()
-                .filter(|&(i, _)| i != number - 1)
+                .filter(|&(i, _)| i != task_number - 1)
                 .map(|(_, d)| format!("{}\n", d))
                 .collect();
 
             fs::write(file_path, new_data)?;
-            println!("Task {} is removed!", number);
+            println!("Task {} is removed!", task_number);
         }
 
-        // update cmd
-        "update" => {
-            let Some(number) = get_args_number(&mut args) else {
-                return Ok(());
-            };
-
+        // cmd update
+        Command::Update(task_number) => {
             let data = read_file(&mut file)?;
-            let data_lines = data.lines();
 
-            if number == 0 || number > data_lines.clone().count() {
+            if task_number == 0 || task_number > data.lines().count() {
                 println!("No Such Task Exists!");
                 return Ok(());
             }
 
-            let new_data: String = data_lines
+            let mut complete_status = false;
+
+            let new_data: String = data
+                .lines()
                 .enumerate()
                 .map(|(i, line)| {
-                    if i != number - 1 {
+                    if i != task_number - 1 {
                         format!("{}\n", line)
                     } else if let Some(task) = line.strip_prefix("[ ]") {
+                        complete_status = true;
                         format!("[x]{}\n", task)
                     } else if let Some(task) = line.strip_prefix("[x]") {
+                        complete_status = false;
                         format!("[ ]{}\n", task)
                     } else {
                         format!("{}\n", line)
@@ -103,23 +134,30 @@ fn main() -> io::Result<()> {
 
             fs::write(file_path, new_data)?;
 
-            println!("Task {} is updated!", number);
+            println!(
+                "Task {} is updated to {}!",
+                task_number,
+                if complete_status {
+                    "complete"
+                } else {
+                    "incomplete"
+                }
+            );
         }
 
-        "" => print_help(),
-
-        _ => println!("Unknown Command"),
+        // cmd help
+        Command::Help => {
+            println!("Todo Commands:");
+            println!("\tadd: Add new task => add <Task>");
+            println!("\tlist: List all tasks => list");
+            println!("\tremove: Remove task => remove <Task Number>");
+            println!(
+                "\tupdate: Toggle a task between complete and incomplete => update <Task Number>"
+            );
+        }
     }
 
     Ok(())
-}
-
-fn print_help() {
-    println!("Todo Commands:");
-    println!("\tadd: Add new task => add <Task>");
-    println!("\tlist: List all tasks => list");
-    println!("\tremove: Remove task => remove <Task Number>");
-    println!("\tupdate: Toggle a task between complete and incomplete => update <Task Number>");
 }
 
 fn read_file(file: &mut File) -> io::Result<String> {
@@ -127,18 +165,4 @@ fn read_file(file: &mut File) -> io::Result<String> {
     file.read_to_string(&mut data)?;
 
     Ok(data)
-}
-
-fn get_args_number(args: &mut Args) -> Option<usize> {
-    let Some(number) = args.next() else {
-        println!("Enter the task number to update it");
-        return None;
-    };
-
-    let Ok(number) = number.parse::<usize>() else {
-        println!("To update the task enter a valid number");
-        return None;
-    };
-
-    Some(number)
 }
