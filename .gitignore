@@ -3,3 +3,4 @@ target/
 
 # Files
 Cargo.lock
+data.cmd_todo
